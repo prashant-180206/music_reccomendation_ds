@@ -15,6 +15,7 @@ from sklearn.neighbors import NearestNeighbors
 
 from .data import DEFAULT_ARTIFACT
 from .features import FEATURE_COLUMNS, STORED_COLUMNS, prepare_tracks
+from .popularity import song_groups
 
 ARTIFACT_VERSION = 1
 
@@ -104,21 +105,65 @@ class MusicRecommender:
         return result.reset_index(drop=True)
 
     def recommend_by_index(self, index: int, k: int = 10) -> pd.DataFrame:
-        """Recommend tracks similar to the track at a positional index."""
+        """Recommend tracks similar to the track at a positional index.
+
+        Other versions of the seed are left out, and no song is listed twice.
+        """
+
+        return self.recommend_by_indices([index], k)
+
+    def _closest_unique(
+        self, vector: np.ndarray, seen: set[str], k: int
+    ) -> pd.DataFrame:
+        """The k closest songs to a vector, one version each, skipping `seen` songs.
+
+        Versions are matched by title and main artist.
+        """
+
+        assert self.model_ is not None and self.tracks_ is not None
+        distances, neighbors = self.model_.kneighbors(vector, n_neighbors=len(self.tracks_))
+        seen = set(seen)
+        positions: list[int] = []
+        scores: list[float] = []
+        block = 200  # Name matching is slow, so only the closest songs are checked.
+        for start in range(0, len(self.tracks_), block):
+            nearby = neighbors[0][start : start + block]
+            keys = song_groups(self.tracks_.iloc[nearby])
+            for position, distance, key in zip(nearby, distances[0][start : start + block], keys):
+                if key in seen:
+                    continue
+                seen.add(key)
+                positions.append(int(position))
+                scores.append(float(distance))
+                if len(positions) == k:
+                    return self._result_frame(np.asarray(positions), np.asarray(scores))
+        return self._result_frame(np.asarray(positions, dtype=int), np.asarray(scores))
+
+    def recommend_by_indices(self, indices: Sequence[int], k: int = 10) -> pd.DataFrame:
+        """Recommend tracks closest to the average of several liked tracks.
+
+        Liked songs and other versions of them are left out, and no song is
+        listed in two versions. Versions are matched by title and main artist.
+        """
 
         if k < 1:
             raise ValueError("k must be at least 1")
-        index = int(index)
-        distances, neighbors = self.neighbors_for_indices([index], k + 1)
-        pairs = [
-            (int(position), float(distance))
-            for position, distance in zip(neighbors[0], distances[0])
-            if int(position) != index
-        ][:k]
-        if not pairs:
-            return self._result_frame(np.array([], dtype=int), np.array([]))
-        positions, scores = zip(*pairs)
-        return self._result_frame(np.asarray(positions), np.asarray(scores))
+        self._require_fitted()
+        assert self.model_ is not None and self.preprocessor_ is not None
+        assert self.tracks_ is not None
+
+        liked = list(dict.fromkeys(int(index) for index in indices))
+        if not liked:
+            raise ValueError("Choose at least one song.")
+        if min(liked) < 0 or max(liked) >= len(self.tracks_):
+            raise IndexError("Track position is outside the fitted catalogue.")
+
+        vectors = np.asarray(
+            self.preprocessor_.transform(self.tracks_.iloc[liked][FEATURE_COLUMNS]),
+            dtype=np.float64,
+        )
+        profile = vectors.mean(axis=0, keepdims=True)
+        return self._closest_unique(profile, set(song_groups(self.tracks_.iloc[liked])), k)
 
     def recommend_by_id(self, song_id: str, k: int = 10) -> pd.DataFrame:
         """Recommend tracks similar to a Spotify track ID."""
@@ -149,23 +194,18 @@ class MusicRecommender:
         features["duration_ms"] = track.get("duration_ms", np.nan)
         features["explicit"] = track.get("explicit", np.nan)
         matrix = self.preprocessor_.transform(pd.DataFrame([features], columns=FEATURE_COLUMNS))
-        distances, positions = self.model_.kneighbors(
-            np.asarray(matrix, dtype=np.float64),
-            n_neighbors=min(k + 1, self.model_.n_neighbors),
-        )
-
         track_id = str(track.get("id", ""))
-        pairs = [
-            (int(position), float(distance))
-            for position, distance in zip(positions[0], distances[0])
-            if str(self.tracks_.iloc[int(position)]["id"]) != track_id
-        ][:k]
-        if not pairs:
-            return self._result_frame(np.array([], dtype=int), np.array([]))
-        result_positions, scores = zip(*pairs)
-        return self._result_frame(
-            np.asarray(result_positions), np.asarray(scores, dtype=np.float64)
-        )
+        same_id = self.tracks_[self.tracks_["id"].astype(str) == track_id]
+        seen = set(song_groups(same_id)) if len(same_id) else set()
+        artists = track.get("artists")
+        names = [
+            str(artist["name"])
+            for artist in (artists if isinstance(artists, list) else [])
+            if isinstance(artist, Mapping) and artist.get("name")
+        ]
+        if track.get("name") and names:
+            seen |= set(song_groups(pd.DataFrame({"name": [track["name"]], "artists": [names]})))
+        return self._closest_unique(np.asarray(matrix, dtype=np.float64), seen, k)
 
     def find_track_index(self, name: str, artist: str | None = None) -> int:
         """Resolve a track title (optionally with artist) to a catalogue position."""

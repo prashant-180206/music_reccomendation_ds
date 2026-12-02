@@ -103,7 +103,7 @@ raw CSVs so a stale checkpoint cannot affect training.
 
 Loads or trains the recommender, inspects example recommendations, computes
 genre-overlap and random-baseline metrics, tests sensitivity to `k`, and uses
-K-means/PCA as an exploratory check of cluster structure. All cells are
+K-means/PCA to describe six named sound groups built from audio features only. All cells are
 executable without manual edits.
 
 ## Model
@@ -159,12 +159,24 @@ then start the local interface:
 
 ```bash
 uv run ds-music-train
-uv run streamlit run src/ds_music_reccomendation/app.py
+uv run ds-music-train-popularity
+uv run --env-file .env python -m streamlit run src/ds_music_reccomendation/app.py
 ```
 
+`--env-file .env` passes the Spotify credentials (leave it out if there is no
+`.env`). `python -m streamlit` also works where security software blocks
+`streamlit.exe`.
+
 Open the **Data and process** page from the app navigation to see the source
-datasets, feature groups, recommendation workflow, and the decade, yearly
-feature, genre, t-SNE and PCA diagrams from the preprocessing notebook.
+datasets, feature groups, recommendation workflow, decade and yearly feature
+charts, popularity charts (histogram, box plots by decade and explicit lyrics,
+a feature-against-popularity scatter, and correlations across all songs and
+within the same year), and six named sound groups (K-means on audio features
+only) shown on t-SNE and PCA maps.
+
+Recommendations show cosine similarity as a percentage. Other versions of a
+song (same title and main artist, ignoring brackets and text after " - ") are
+listed only once, and versions of the starting song are left out.
 
 Enter an `open.spotify.com/track/...` link or Spotify track ID, or search the
 dataset by song title and optionally artist. If a track is not in the local
@@ -180,6 +192,26 @@ To enable the fallback, create a Spotify developer app and set the
 catalogue lookups continue to work without Spotify credentials. The Streamlit
 app also uses these credentials to show album covers; set them in the process
 environment or in `.streamlit/secrets.toml` for a deployment.
+
+### My taste (several liked songs)
+
+Add any number of catalogue songs. Their scaled feature vectors are averaged
+into one taste profile, and the catalogue is ranked by cosine similarity to it.
+Liked songs, their other versions, and repeated versions of the same song are
+left out of the results.
+
+### Popularity prediction
+
+Linear Regression, Random Forest, Gradient Boosting and Extra Trees are compared
+with an average baseline using MAE, RMSE and R² on three feature sets: audio
+only, audio + year, and audio + year + artist + genre. Artist and genre inputs
+describe how their other songs did, overall and around the same date, and are
+computed out of fold. The final model is a hit-aware blend of Extra Trees and
+Gradient Boosting that gives popular songs more weight. Versions of a song
+(matched by main artist and title, ignoring brackets and text after " - ") stay
+in one data split, settings are chosen on validation data, and reported metrics
+come from a separate test set. Scores shown for catalogue songs come from models
+that were not trained on any version of that song. Hits are still underestimated.
 
 ## Evaluation approach
 

@@ -14,13 +14,14 @@ dependencies = [
     "plotly>=7.1.0",
     "scikit-learn>=1.9.1",
     "seaborn>=0.13.2",
-    "streamlit>=1.50",
+    "streamlit>=1.67",
     "yellowbrick>=1.5",
 ]
 
 [project.scripts]
 ds-music-reccomendation = "ds_music_reccomendation:main"
 ds-music-train = "ds_music_reccomendation.train:main"
+ds-music-train-popularity = "ds_music_reccomendation.popularity:main"
 ds-music-recommend = "ds_music_reccomendation.recommend:main"
 ds-music-evaluate = "ds_music_reccomendation.evaluate:main"
 

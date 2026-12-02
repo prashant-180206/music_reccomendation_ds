@@ -7,6 +7,7 @@ import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -17,6 +18,10 @@ _TRACK_ID_PATTERN = re.compile(r"^[A-Za-z0-9]{22}$")
 
 class SpotifyAPIError(RuntimeError):
     """Raised when Spotify credentials, lookup, or API requests fail."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class SpotifyClient:
@@ -34,6 +39,8 @@ class SpotifyClient:
             )
         self._token: str | None = None
         self._token_expires_at = 0.0
+        # Spotify refuses the several-tracks endpoint (HTTP 403) for some apps.
+        self._bulk_blocked = False
 
     def _access_token(self) -> str:
         if self._token and time.monotonic() < self._token_expires_at:
@@ -68,7 +75,7 @@ class SpotifyClient:
                 payload = json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             raise SpotifyAPIError(
-                f"Spotify API request failed with HTTP {error.code}."
+                f"Spotify API request failed with HTTP {error.code}.", status=error.code
             ) from error
         except URLError as error:
             raise SpotifyAPIError(f"Could not reach Spotify: {error.reason}") from error
@@ -107,11 +114,31 @@ class SpotifyClient:
             raise SpotifyAPIError("Spotify track IDs must be 22 alphanumeric characters.")
         if not unique_ids:
             return []
-
-        payload = self._api_get("tracks", {"ids": ",".join(unique_ids)})
+        if self._bulk_blocked:
+            return self._get_tracks_one_by_one(unique_ids)
+        try:
+            payload = self._api_get("tracks", {"ids": ",".join(unique_ids)})
+        except SpotifyAPIError as error:
+            if error.status != 403:
+                raise
+            self._bulk_blocked = True
+            return self._get_tracks_one_by_one(unique_ids)
         tracks = payload.get("tracks")
         if not isinstance(tracks, list):
             raise SpotifyAPIError("Spotify returned an unexpected tracks response.")
+        return [track for track in tracks if isinstance(track, dict)]
+
+    def _get_tracks_one_by_one(self, track_ids: Sequence[str]) -> list[dict[str, Any]]:
+        """Fetch tracks with single requests, in parallel; failed tracks are skipped."""
+
+        def fetch(track_id: str) -> dict[str, Any] | None:
+            try:
+                return self._api_get(f"tracks/{track_id}")
+            except SpotifyAPIError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            tracks = list(pool.map(fetch, track_ids))
         return [track for track in tracks if isinstance(track, dict)]
 
     def search_track(self, name: str, artist: str | None = None) -> dict[str, Any]:

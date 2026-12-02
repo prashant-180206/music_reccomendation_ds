@@ -255,7 +255,7 @@ requires-dist = [
     { name = "plotly", specifier = ">=7.1.0" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
     { name = "seaborn", specifier = ">=0.13.2" },
-    { name = "streamlit", specifier = ">=1.50" },
+    { name = "streamlit", specifier = ">=1.67" },
     { name = "yellowbrick", specifier = ">=1.5" },
 ]
 
