@@ -1,7 +1,7 @@
 [project]
 name = "ds-music-reccomendation"
 version = "0.1.0"
-description = "Add your description here"
+description = "Content-based Spotify music recommender with a Streamlit interface"
 readme = "README.md"
 authors = [
     { email = "prashantsuthar.1802@gmail.com" }

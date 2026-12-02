@@ -47,7 +47,7 @@ TITLE_FEATURES = ["month", "day", "artist_count", "genre_count", "title_length"]
 
 
 def feature_columns(features: str) -> list[str]:
-    """Return the model inputs for one of the two feature sets."""
+    """Return the core model inputs for one of the three feature sets."""
 
     return FEATURE_COLUMNS + (["year"] if features != AUDIO_ONLY else [])
 
